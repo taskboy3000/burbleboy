@@ -231,6 +231,7 @@ Run with: `make test` or `t/.runtests.pl t/NAME.t`
 | `093-incremental-meta-integration.t` | Meta file interaction with incremental |
 | `095-sanitize.t` | HTML sanitizer |
 | `100-burbleboy.t` | Full integration (compares output to `t/baselines/`) |
+| `101-utf8-encoding.t` | UTF-8 end-to-end: meta round-trip, body re-extraction, aggregates + feeds |
 
 Baselines are in `t/baselines/new-site/docroot/` — checked into git. Compared
 by stripping pub dates from filenames and checking content size diff ≤ 10 bytes.

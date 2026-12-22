@@ -324,7 +324,12 @@ sub publish_archive_page {
 sub _strip_invalid_xml_chars {
     my ( $text ) = @_;
     return '' unless defined $text;
-    $text =~ s/[^\x09\x0A\x0D\x20-\x7E\x85\xA0-\x{D7FF}]//g;
+    # Strip C0/C1 control chars and DEL, but keep the characters valid per
+    # XML 1.0 (5th edition): #x9 | #xA | #xD | [#x20-#xD7FF] |
+    # [#xE000-#xFFFD] | [#x10000-#x10FFFF] (includes emoji and other
+    # supplementary-plane characters, which the old range-based regex
+    # silently dropped).
+    $text =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]//g;
     return $text;
 }
 
@@ -666,9 +671,18 @@ sub _slurp {
     return $content;
 }
 
+sub _slurp_utf8 {
+    my ( $file ) = @_;
+    open my $fh, '<:encoding(UTF-8)', $file or return;
+    local $/;
+    my $content = <$fh>;
+    close $fh;
+    return $content;
+}
+
 sub extract_body_from_html {
     my ( $html_file ) = @_;
-    my $html = _slurp( $html_file ) or return undef;
+    my $html = _slurp_utf8( $html_file ) or return undef;
 
     if ( $html =~ m{<!-- POST_BODY_START -->(.*?)<!-- POST_BODY_END -->}s ) {
         my $body = $1;
