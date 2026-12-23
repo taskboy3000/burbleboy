@@ -8,6 +8,7 @@ our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 my @WHITELIST_TAGS = qw(
     p a img ul ol li blockquote pre code em strong
     h1 h2 h3 h4 h5 h6 br hr table tr td th
+    figure figcaption style span div section
 );
 my $WHITELIST_PAT = join '|', @WHITELIST_TAGS;
 
@@ -36,7 +37,7 @@ sub _safe_tag {
     my $safe = '';
     while ( $attrs =~ m{(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))}g ) {
         my ( $name, $val ) = ( $1, $2 // $3 // $4 );
-        next unless $name =~ /^(?:href|src|alt|title|rel|class|id)$/;
+        next unless $name =~ /^(?:href|src|alt|title|rel|class|id|style)$/;
         $safe .= qq{ $name="$val"} if length $val;
     }
 

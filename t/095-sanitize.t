@@ -12,6 +12,10 @@ exit;
 
 sub Main {
     test_script_tags_stripped();
+    test_figure_preserved();
+    test_style_block_preserved();
+    test_style_attribute_allowed();
+    test_div_span_section_preserved();
     test_onclick_stripped();
     test_javascript_url_stripped();
     test_unquoted_javascript_url_stripped();
@@ -83,8 +87,8 @@ sub test_event_attributes_stripped {
 sub test_nested_script_stripped {
     my $input  = '<div><script>bad()</script><p>ok</p></div>';
     my $output = sanitize_html( $input );
-    is( $output, 'bad()<p>ok</p>',
-        'nested script and non-whitelist div stripped' );
+    is( $output, '<div>bad()<p>ok</p></div>',
+        'div preserved, nested script tags stripped' );
 }
 
 sub test_empty_input {
@@ -96,5 +100,30 @@ sub test_empty_input {
 sub test_no_malformed_output {
     my $input  = '<p style="color:red">styled</p><div class="foo">bar</div>';
     my $output = sanitize_html( $input );
-    is( $output, '<p>styled</p>bar', 'style attribute and div stripped' );
+    is( $output, $input, 'style attribute and div preserved, well-formed' );
+}
+
+sub test_figure_preserved {
+    my $input =
+'<figure class="rank-race"><img src="chart.svg" alt="A chart" style="width:100%;height:auto;"><figcaption>Perl 2020-2025</figcaption></figure>';
+    my $output = sanitize_html( $input );
+    is( $output, $input, 'figure, figcaption, class, and style attribute preserved' );
+}
+
+sub test_style_block_preserved {
+    my $input  = "<style>\n  .rank-race { margin: 2em 0; }\n</style>";
+    my $output = sanitize_html( $input );
+    is( $output, $input, 'style block and its CSS content preserved' );
+}
+
+sub test_style_attribute_allowed {
+    my $input  = '<img src="a.svg" alt="x" style="width:100%">';
+    my $output = sanitize_html( $input );
+    is( $output, $input, 'style attribute allowed on img' );
+}
+
+sub test_div_span_section_preserved {
+    my $input  = '<div class="wrap"><span>hi</span><section>sec</section></div>';
+    my $output = sanitize_html( $input );
+    is( $output, $input, 'div, span, section preserved' );
 }
