@@ -15,6 +15,21 @@ our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
 our $gWPM = 200;
 
+my %MONTH_NUM = (
+    january   => 1,  jan  => 1,
+    february  => 2,  feb  => 2,
+    march     => 3,  mar  => 3,
+    april     => 4,  apr  => 4,
+    may           => 5,
+    june      => 6,  jun  => 6,
+    july      => 7,  jul  => 7,
+    august    => 8,  aug  => 8,
+    september => 9,  sep  => 9,  sept => 9,
+    october   => 10, oct  => 10,
+    november  => 11, nov  => 11,
+    december  => 12, dec  => 12,
+);
+
 sub parse_post {
     my ( $source_file, $config ) = @_;
 
@@ -349,21 +364,95 @@ sub _build_uri {
 sub _parse_publish_at {
     my ( $headers ) = @_;
     return undef unless exists $headers->{ publish_at } && $headers->{ publish_at };
+
     my $val = $headers->{ publish_at };
-    if ( $val =~ /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/) {
-        require DateTime;
-        my $dt = DateTime->new(
-            year   => $1,
-            month  => $2,
-            day    => $3,
-            hour   => $4,
-            minute => $5,
-            second => $6,
+    $val =~ s/^\s+//;
+    $val =~ s/\s+$//;
+
+    require DateTime;
+
+    my ( $y, $m, $d, $hh, $mm, $ss );
+
+    if ( $val =~ m{^(\d{4})-(\d{1,2})-(\d{1,2})
+                   (?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?
+                   $}x )
+    {
+        ( $y, $m, $d, $hh, $mm, $ss ) = ( $1, $2, $3, $4, $5, $6 );
+    }
+    elsif ( $val =~ m{^(\d{4})-([A-Za-z]+)-(\d{1,2})
+                      (?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?
+                      $}x
+        || $val =~ m{^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})
+                     (?:,?\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?
+                       (?:\s*([AaPp]\.?[Mm]\.?))?
+                      )?
+                   $}x
+        || $val =~ m{^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{4})
+                     (?:,?\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?
+                       (?:\s*([AaPp]\.?[Mm]\.?))?
+                      )?
+                   $}x )
+    {
+        my @c = ( $1, $2, $3, $4, $5, $6, $7 );
+        my $ampm;
+        if ( defined $c[0] && $c[0] =~ /^\d{4}$/ ) {    # YYYY-Mon-DD
+            ( $y, $m, $d, $hh, $mm, $ss ) = @c[ 0, 1, 2, 3, 4, 5 ];
+        }
+        elsif ( defined $c[2] && $c[2] =~ /^\d{4}$/
+            && defined $c[0] && $c[0] =~ /^[A-Za-z]+$/ )
+        {                                               # Mon DD, YYYY
+            ( $y, $m, $d, $hh, $mm, $ss, $ampm )
+                = ( $c[2], $c[0], $c[1], $c[3], $c[4], $c[5], $c[6] );
+        }
+        elsif ( defined $c[2] && $c[2] =~ /^\d{4}$/
+            && defined $c[1] && $c[1] =~ /^[A-Za-z]+$/ )
+        {                                               # DD Mon YYYY
+            ( $y, $m, $d, $hh, $mm, $ss, $ampm )
+                = ( $c[2], $c[1], $c[0], $c[3], $c[4], $c[5], $c[6] );
+        }
+        else {
+            die "Invalid publish_at format '$val': unparseable month name\n";
+        }
+        $m = $MONTH_NUM{ lc $m };
+        die "Invalid publish_at format '$val': unknown month name\n"
+            unless $m;
+        if ( defined $ampm ) {
+            if ( $ampm =~ /^p/i ) {
+                $hh += 12 if defined $hh && $hh < 12;
+            }
+            else {                              # am
+                $hh = 0 if defined $hh && $hh == 12;
+            }
+        }
+    }
+    else {
+        die
+            "Invalid publish_at format '$val': expected forms like "
+          . "'2026-12-23', '2026-12-23 09:30', '2026-12-23 09:30:00', "
+          . "'2026-Dec-23 09:30', 'Dec 23, 2026 09:30'\n";
+    }
+
+    $hh = 0  unless defined $hh && length $hh;
+    $mm = 0  unless defined $mm && length $mm;
+    $ss = 0  unless defined $ss && length $ss;
+
+    my $dt = eval {
+        DateTime->new(
+            year      => $y,
+            month     => $m,
+            day       => $d,
+            hour      => $hh,
+            minute    => $mm,
+            second    => $ss,
             time_zone => 'local',
         );
-        return $dt;
+    };
+    if ($@) {
+        my ($first_line) = split /\n/, $@;
+        die "Invalid publish_at date '$val': $first_line\n";
     }
-    die "Invalid publish_at format '$val': expected YYYY-MM-DD HH:MM:SS";
+
+    return $dt;
 }
 
 sub _typography {

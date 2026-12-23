@@ -102,7 +102,12 @@ Supported metadata: `title`, `time`, `tags`, `guid`, `published_filename`, `publ
 
 `time` uses W3CDTF or `YYYY-MM-DD HH:MM:SS`. Falls back to filename timestamp then file mtime.
 
-`publish_at` schedules future posts. Skipped until current time passes.
+`publish_at` is a publish deadline in local time. Accepted forms: `YYYY-MM-DD`,
+`YYYY-MM-DD HH:MM[:SS]`, month names (`2026-Dec-23 09:30`, `Dec 23, 2026 09:30`,
+`23 Dec 2026`), optional AM/PM; date-only means start of day. Invalid or impossible
+dates are rejected and the post is skipped. A post is held until the clock passes the
+deadline, then the next publish run publishes it without any file change. `--force`
+does not override the deadline.
 
 Markdown: Text::MultiMarkdown with fenced code blocks ```perl ...```. Typography: straight quotes → curly, --- → em-dash, -- → en-dash, ... → ellipsis.
 

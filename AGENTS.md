@@ -165,9 +165,28 @@ uses W3CDTF format. Falls back to filename timestamp, then file mtime.
 
 Support metadata: `title`, `time`, `tags`, `guid`, `published_filename`, `publish_at`.
 
-`publish_at` is optional and, when present, must be `YYYY-MM-DD HH:MM:SS` in local time.
-If set to a future datetime the post is skipped by `--publish-new`/`--publish-all` until
-the current local time passes it. `--force` does not override the schedule.
+`publish_at` is optional and acts as a **publish deadline** in local time. It accepts
+relaxed human-entered forms:
+
+| Form | Example | Interpretation |
+|------|---------|----------------|
+| Full timestamp | `2026-12-23 09:30:00` (or `T` separator) | exact moment |
+| Minute precision | `2026-12-23 09:30` | seconds default to 00 |
+| Date only | `2026-12-23` | start of that day (00:00:00) |
+| Month name | `2026-Dec-23 09:30`, `Dec 23, 2026 09:30`, `23 Dec 2026` | full or abbreviated month, case-insensitive |
+| 12-hour clock | `Dec 23, 2026 9:30 AM` | AM/PM suffix on month-name forms |
+
+Single-digit month/day/hour and missing seconds are fine (`2026-1-5 9:5`). Malformed
+or impossible dates (`2026-02-30`, `tomorrow`) are rejected: the post parse dies and
+the post is skipped rather than published with a wrong date.
+
+Deadline policy: a post whose `publish_at` is in the future is held back by
+`--publish-new`/`--publish-all` — no HTML, no meta file, so it cannot leak into
+aggregates or feeds. Once the local clock passes the deadline, the next publish run
+publishes it **without any file change** (the cron loop picks it up). After that it
+behaves like any other post. `--force` does not override the deadline, and
+`--republish-source` refuses to republish a post whose deadline has not passed.
+Tests: `t/102-publish-at.t`.
 
 ### Notes (`.txt`)
 
