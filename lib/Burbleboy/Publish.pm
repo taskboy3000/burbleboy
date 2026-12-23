@@ -20,7 +20,7 @@ our @EXPORT_OK = qw(
     extract_body_from_html fill_body_for_posts fill_body_for_top_n
     run_publish _publish_posts _publish_notes
     prune_orphans regenerate_aggregates
-    republish_source render_source
+    republish_source render_source is_held
 );
 our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
@@ -33,6 +33,19 @@ sub needs_update {
     my @output_stat = stat( $output_file ) or return 1;
 
     return $source_stat[ 9 ] > $output_stat[ 9 ];
+}
+
+# True when a post must not be published yet: $publish_at is the
+# string 'draft' (always held), or a deadline DateTime that has
+# not passed yet.  undef means "no hold".  Returns 0 or 1.
+sub is_held {
+    my ( $publish_at ) = @_;
+    return 0 unless defined $publish_at;
+    return 1 unless ref $publish_at;    # sentinel: always held
+    require DateTime;
+    return DateTime->compare(
+        $publish_at, DateTime->now( time_zone => 'local' )
+    ) > 0;
 }
 
 sub _build_template_stash {
@@ -685,13 +698,9 @@ sub incremental_publish_posts {
         };
         if ( $@ ) { warn "Skipping $file: $@" if $verbose; next; }
 
-        if ( $post->{ publish_at } ) {
-            require DateTime;
-            my $now = DateTime->now( time_zone => 'local' );
-            if ( DateTime->compare( $post->{ publish_at }, $now ) > 0 ) {
-                say "Skipping $file – scheduled for future" if $verbose;
-                next;
-            }
+        if ( is_held( $post->{ publish_at } ) ) {
+            say "Skipping $file (held by publish_at)" if $verbose;
+            next;
         }
 
         unless ( $force
@@ -1178,13 +1187,9 @@ sub _publish_posts {
         };
         if ( $@ ) { warn "Skipping $file: $@" if $verbose; next; }
 
-        if ( $post->{ publish_at } ) {
-            require DateTime;
-            my $now = DateTime->now( time_zone => 'local' );
-            if ( DateTime->compare( $post->{ publish_at }, $now ) > 0 ) {
-                say "Skipping $file – scheduled for future" if $verbose;
-                next;
-            }
+        if ( is_held( $post->{ publish_at } ) ) {
+            say "Skipping $file (held by publish_at)" if $verbose;
+            next;
         }
 
         unless ( $force
@@ -1379,12 +1384,11 @@ sub republish_source {
     if ( $kind eq 'post' ) {
         require Burbleboy::Model::Post;
         my $post = Burbleboy::Model::Post::parse_post( $source_path, $config );
-        if ( $post->{ publish_at } ) {
-            require DateTime;
-            my $now = DateTime->now( time_zone => 'local' );
-            if ( DateTime->compare( $post->{ publish_at }, $now ) > 0 ) {
-                die "Post '$source_path' is scheduled for future publish_at, cannot republish now\n";
-            }
+        if ( defined $post->{ publish_at } && !ref $post->{ publish_at } ) {
+            die "Post '$source_path' is marked as a draft (publish_at: draft), cannot republish now\n";
+        }
+        if ( is_held( $post->{ publish_at } ) ) {
+            die "Post '$source_path' is scheduled for future publish_at, cannot republish now\n";
         }
         publish_post( $source_path, $config, $tt );
         say "Republished post: $source_path" if $opts->{ verbose };

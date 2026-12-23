@@ -369,6 +369,8 @@ sub _parse_publish_at {
     $val =~ s/^\s+//;
     $val =~ s/\s+$//;
 
+    return 'draft' if lc $val eq 'draft';
+
     require DateTime;
 
     my ( $y, $m, $d, $hh, $mm, $ss );
@@ -429,7 +431,8 @@ sub _parse_publish_at {
         die
             "Invalid publish_at format '$val': expected forms like "
           . "'2026-12-23', '2026-12-23 09:30', '2026-12-23 09:30:00', "
-          . "'2026-Dec-23 09:30', 'Dec 23, 2026 09:30'\n";
+          . "'2026-Dec-23 09:30', 'Dec 23, 2026 09:30', or the keyword "
+          . "'draft' to hold the post as a draft\n";
     }
 
     $hh = 0  unless defined $hh && length $hh;

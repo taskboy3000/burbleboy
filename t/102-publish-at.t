@@ -30,6 +30,13 @@ sub Main {
     test_clock_crossing_publishes_without_file_change();
     test_aggregate_exclusion();
     test_republish_guard_dies_on_future();
+    test_parse_draft_sentinel();
+    test_parse_future_keyword_dies();
+    test_draft_not_published();
+    test_force_does_not_publish_draft();
+    test_undraft_publishes();
+    test_draft_excluded_from_front_page();
+    test_republish_guard_dies_on_draft();
     done_testing();
 }
 
@@ -372,6 +379,167 @@ sub test_republish_guard_dies_on_future {
     ok( !$ok, 'republish_source refuses future-scheduled post' );
     like( "$err", qr/scheduled for future/,
         'republish error explains the deadline' );
+
+    teardown_test_site( $site );
+}
+
+# ------------------------------------------------------------------- drafts
+
+sub test_parse_draft_sentinel {
+    my $post = _parse_via_file('draft');
+    is( $post->{ publish_at }, 'draft', 'draft sentinel: plain string' );
+    ok( !ref $post->{ publish_at }, 'draft sentinel: not a DateTime' );
+
+    for my $input ( 'Draft', 'DRAFT', 'draft', '  draft  ' ) {
+        my $parsed = _parse_via_file( $input );
+        is( $parsed->{ publish_at }, 'draft',
+            "draft sentinel: case/whitespace variant: '$input'" );
+    }
+}
+
+sub test_parse_future_keyword_dies {
+    for my $input ( 'future', 'never', 'pending' ) {
+        my $post = eval { _parse_via_file( $input ) };
+        my $err  = $@;
+        ok( !$post && $err, "dies on keyword: $input" );
+        like( "$err", qr/Invalid publish_at/,
+            "error mentions publish_at: $input" );
+    }
+}
+
+sub test_draft_not_published {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path } = $site->{ publication_dir };
+    _write_templates( $site->{ tmpdir } );
+    my $tt = _make_tt( $site->{ tmpdir } );
+
+    _write_post(
+        "$site->{ source_dir }/2026y12m23d_09h00m00s-draft.md",
+        'Draft Post', 'draft'
+    );
+
+    my $result =
+        incremental_publish_posts( $config, $tt, $site->{ source_dir } );
+    is( scalar @$result, 0, 'draft: nothing published' );
+    ok( !-e "$site->{ publication_dir }/2026y12m23d_09h00m00s-draft.html",
+        'draft: no html written' );
+    ok(
+        !-e _meta_path( $site, '2026y12m23d_09h00m00s-draft.html' ),
+        'draft: no meta written'
+    );
+
+    teardown_test_site( $site );
+}
+
+sub test_force_does_not_publish_draft {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path } = $site->{ publication_dir };
+    _write_templates( $site->{ tmpdir } );
+    my $tt = _make_tt( $site->{ tmpdir } );
+
+    _write_post(
+        "$site->{ source_dir }/2026y12m23d_09h00m00s-draft.md",
+        'Draft Post', 'draft'
+    );
+
+    my $result =
+        incremental_publish_posts( $config, $tt, $site->{ source_dir }, 1 );
+    is( scalar @$result, 0, '--force does not publish a draft' );
+
+    teardown_test_site( $site );
+}
+
+sub test_undraft_publishes {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path } = $site->{ publication_dir };
+    _write_templates( $site->{ tmpdir } );
+    my $tt = _make_tt( $site->{ tmpdir } );
+
+    my $source = "$site->{ source_dir }/2020y01m01d_00h00m00s-draft.md";
+    _write_post( $source, 'Draft Post', 'draft' );
+
+    my $first =
+        incremental_publish_posts( $config, $tt, $site->{ source_dir } );
+    is( scalar @$first, 0, 'drafted: nothing published' );
+    ok(
+        !-e "$site->{ publication_dir }/2020y01m01d_00h00m00s-draft.html",
+        'drafted: no html written'
+    );
+
+    _write_post( $source, 'Draft Post', '2020-01-01 00:00:00' );
+
+    my $second =
+        incremental_publish_posts( $config, $tt, $site->{ source_dir } );
+    is( scalar @$second, 1, 'un-drafted: post published' );
+    ok(
+        -e "$site->{ publication_dir }/2020y01m01d_00h00m00s-draft.html",
+        'un-drafted: html exists'
+    );
+    ok(
+        -e _meta_path( $site, '2020y01m01d_00h00m00s-draft.html' ),
+        'un-drafted: meta exists'
+    );
+
+    teardown_test_site( $site );
+}
+
+sub test_draft_excluded_from_front_page {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path } = $site->{ publication_dir };
+    _write_templates( $site->{ tmpdir } );
+    my $tt = _make_tt( $site->{ tmpdir } );
+
+    _write_post(
+        "$site->{ source_dir }/2020y01m01d_00h00m00s-past.md",
+        'Past Post', '2020-01-01 00:00:00'
+    );
+    _write_post(
+        "$site->{ source_dir }/2026y12m23d_09h00m00s-draft.md",
+        'Draft Post', 'draft'
+    );
+
+    incremental_publish_posts( $config, $tt, $site->{ source_dir } );
+
+    my $all = read_all_meta( $config, 'post' );
+    is( scalar @$all, 1, 'aggregate source: only the past post has meta' );
+    is( $all->[ 0 ]{ title }, 'Past Post',
+        'aggregate source: the draft is absent' );
+
+    fill_body_for_top_n( $all, $site->{ publication_dir }, 5 );
+    publish_front_page( $config, $tt, $all );
+
+    open my $fh, '<', "$site->{ publication_dir }/blog.html"
+        or die "Cannot read blog.html: $!";
+    local $/;
+    my $html = <$fh>;
+    close $fh;
+
+    like( $html, qr/Past Post/, 'front page includes the past post' );
+    unlike( $html, qr/Draft Post/,
+        'front page excludes the draft post' );
+
+    teardown_test_site( $site );
+}
+
+sub test_republish_guard_dies_on_draft {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path } = $site->{ publication_dir };
+    _write_templates( $site->{ tmpdir } );
+    my $tt = _make_tt( $site->{ tmpdir } );
+
+    my $source = "$site->{ source_dir }/2026y12m23d_09h00m00s-draft.md";
+    _write_post( $source, 'Draft Post', 'draft' );
+
+    my $ok = eval { republish_source( $source, $config, $tt ); 1 };
+    my $err = $@;
+    ok( !$ok, 'republish_source refuses a draft' );
+    like( "$err", qr/marked as a draft/,
+        'republish error explains the draft' );
 
     teardown_test_site( $site );
 }

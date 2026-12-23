@@ -109,6 +109,12 @@ dates are rejected and the post is skipped. A post is held until the clock passe
 deadline, then the next publish run publishes it without any file change. `--force`
 does not override the deadline.
 
+`publish_at: draft` (case-insensitive) marks the post as a draft: it is never
+published, no HTML or meta file is written, so it cannot leak into aggregates or
+feeds. `--force` and `--republish` refuse drafts; `--preview` still renders them.
+To un-draft, remove the header or set a real date — the post publishes on the next
+run.
+
 Markdown: Text::MultiMarkdown with fenced code blocks ```perl ...```. Typography: straight quotes → curly, --- → em-dash, -- → en-dash, ... → ellipsis.
 
 HTML is sanitized via whitelist.
@@ -159,9 +165,9 @@ bin/burbleboycmd --preview draft.md --open             # temp file + browser
 
 `--preview` works on both posts (.md) and notes (.txt), renders through the
 same templates and sanitizer as publishing, and needs no lock — safe to run
-while a cron publish is in flight. A post with a future `publish_at` still
-renders (with a note that publishing is holding it); an unparseable source
-dies with the parse error.
+while a cron publish is in flight. A post with a future `publish_at`, or marked
+`publish_at: draft`, still renders (with a note that publishing is holding it);
+an unparseable source dies with the parse error.
 
 Incremental workflow:
 - Source mtime > published HTML mtime → republish
@@ -243,7 +249,7 @@ Flags:
 ## Troubleshooting
 
 - Lock error: another instance running
-- Posts not appearing: check `publish_at` future date
+- Posts not appearing: check `publish_at` (future deadline, or `draft` keyword)
 - Missing notes: ensure `source_notes_path` correct
 - Symlink issues: enable FollowSymLinks in Apache/nginx
 

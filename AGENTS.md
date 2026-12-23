@@ -176,6 +176,7 @@ relaxed human-entered forms:
 | Date only | `2026-12-23` | start of that day (00:00:00) |
 | Month name | `2026-Dec-23 09:30`, `Dec 23, 2026 09:30`, `23 Dec 2026` | full or abbreviated month, case-insensitive |
 | 12-hour clock | `Dec 23, 2026 9:30 AM` | AM/PM suffix on month-name forms |
+| Draft keyword | `draft` (case-insensitive) | held indefinitely — never published until the header changes |
 
 Single-digit month/day/hour and missing seconds are fine (`2026-1-5 9:5`). Malformed
 or impossible dates (`2026-02-30`, `tomorrow`) are rejected: the post parse dies and
@@ -187,6 +188,14 @@ aggregates or feeds. Once the local clock passes the deadline, the next publish 
 publishes it **without any file change** (the cron loop picks it up). After that it
 behaves like any other post. `--force` does not override the deadline, and
 `--republish-source` refuses to republish a post whose deadline has not passed.
+
+Draft policy: `publish_at: draft` (case-insensitive) is a sentinel held
+indefinitely — same hold path as a future deadline (no HTML, no meta file, so it
+cannot leak into aggregates or feeds), but it never expires. `--force` does not
+publish it, `--republish` refuses it, and `--preview` still renders it. Removing
+the header (or setting a real date) un-drafts the post and the next publish run
+publishes it. The sentinel is a plain string in `$post->{publish_at}` (not a
+DateTime); `Publish::is_held()` is the single hold predicate used by all gates.
 Tests: `t/102-publish-at.t`.
 
 ### Notes (`.txt`)

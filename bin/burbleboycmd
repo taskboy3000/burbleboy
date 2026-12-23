@@ -152,7 +152,7 @@ COMMANDS:
 --show-conf              Display current configuration (from file or defaults)
 --manual                 Show full manual page
 --publish-all            Republish all known source files
---publish-new            Incremental publish — republish any source newer than its published HTML, then regenerate aggregates (front/archive/feeds/tags/notes/JSON). Use --force to republish even if unchanged.
+--publish-new            Incremental publish — republish any source newer than its published HTML, then regenerate aggregates (front/archive/feeds/tags/notes/JSON). Use --force to republish even if unchanged. Posts with publish_at: draft are held and never published until the header changes.
 --publish-only-posts     Publish only new posts; ignore new notes
 --publish-only-notes     Publish only new notes; ignore new posts
 --prune                  Remove published files whose source no longer exists
@@ -245,12 +245,17 @@ sub _preview_source {
         print $html;
     }
 
-    if ( $kind eq 'post' && $item->{ publish_at } ) {
-        require DateTime;
-        my $now = DateTime->now( time_zone => 'local' );
-        if ( DateTime->compare( $item->{ publish_at }, $now ) > 0 ) {
-            my $when = $item->{ publish_at }->strftime( '%Y-%m-%d %H:%M:%S' );
-            warn "Note: publish_at is $when (future) -- publishing is holding this post until then.\n";
+    if ( $kind eq 'post' && defined $item->{ publish_at } ) {
+        if ( !ref $item->{ publish_at } ) {
+            warn "Note: publish_at is 'draft' -- this post is a draft and is held from publishing until you change the header.\n";
+        }
+        else {
+            require DateTime;
+            my $now = DateTime->now( time_zone => 'local' );
+            if ( DateTime->compare( $item->{ publish_at }, $now ) > 0 ) {
+                my $when = $item->{ publish_at }->strftime( '%Y-%m-%d %H:%M:%S' );
+                warn "Note: publish_at is $when (future) -- publishing is holding this post until then.\n";
+            }
         }
     }
 

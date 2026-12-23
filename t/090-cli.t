@@ -29,6 +29,7 @@ sub Main {
     test_lock_file_location();
     test_republish_missing_file_cli();
     test_republish_dryrun_cli();
+    test_preview_draft_warns_cli();
     done_testing();
 }
 
@@ -166,6 +167,36 @@ sub test_republish_dryrun_cli {
         `perl "$FindBin::Bin/../bin/burbleboycmd" --republish "$src" --dryrun --v 2>&1`;
     is( $?, 0, '--republish --dryrun exits 0' ) or diag $output;
     like( $output, qr/dryrun|Would republish/i, 'dryrun output mentions republish' );
+
+    teardown_test_site( $site );
+}
+
+sub test_preview_draft_warns_cli {
+    my $site = setup_test_site();
+    _write_config( $site->{ tmpdir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_SOURCE', $site->{ source_dir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_PUB', $site->{ publication_dir } );
+
+    my $src = File::Spec->catfile(
+        $site->{ source_dir }, '2026y12m23d_09h00m00s-draft.md' );
+    open my $fh, '>', $src or die "Cannot write $src: $!";
+    print $fh "title: CLI Draft Post\npublish_at: draft\n\nBody of the draft.\n";
+    close $fh;
+
+    local $ENV{ HOME } = $site->{ tmpdir };
+
+    my $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --preview "$src" 2>&1`;
+    is( $?, 0, '--preview of a draft exits 0' ) or diag $output;
+    like( $output, qr/CLI Draft Post/,
+        '--preview renders the draft post body' );
+    like( $output, qr/publish_at is 'draft'/,
+        '--preview warns that the draft is held' );
+    ok( !-e File::Spec->catfile( $site->{ publication_dir },
+            '2026y12m23d_09h00m00s-draft.html' ),
+        '--preview wrote no HTML' );
 
     teardown_test_site( $site );
 }
