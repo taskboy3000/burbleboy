@@ -212,6 +212,12 @@ bin/burbleboycmd --prune
 # Preview what --prune would remove without deleting anything
 bin/burbleboycmd --prune --dryrun --verbose
 
+# Show the HTML a source file (post or note) will render to,
+# without writing anything into the publication tree
+bin/burbleboycmd --preview path/to/source.md
+bin/burbleboycmd --preview draft.md --out draft.html   # or write to a file
+bin/burbleboycmd --preview draft.md --open             # or open in a browser
+
 # Typical rename workflow:
 #   mv old-name.txt new-name.txt
 #   burbleboycmd --prune          # removes old published file

@@ -27,6 +27,9 @@ sub Main {
         'publish-only-notes' => \$opts{ publish_only_notes },
         'prune'              => \$opts{ prune },
         'republish=s'        => \$opts{ republish },
+        'preview=s'          => \$opts{ preview },
+        'out=s'              => \$opts{ out },
+        'open'               => \$opts{ open },
         'init'               => \$opts{ init },
         'show-conf'          => \$opts{ show_conf },
         'force'              => \$opts{ force },
@@ -59,7 +62,8 @@ sub Main {
         || $opts{ publish_only_posts }
         || $opts{ publish_only_notes }
         || $opts{ prune }
-        || defined $opts{ republish };
+        || defined $opts{ republish }
+        || defined $opts{ preview };
 
     unless ( $has_action ) {
         print usage_text();
@@ -78,6 +82,11 @@ sub Main {
         if ( $opts{ dryrun } || $opts{ prune } || $opts{ publish_all } || $opts{ publish_new } || $opts{ publish_only_posts } || $opts{ publish_only_notes } ) {
             # allow republish alone? no other flags required; but if user passed only republish, fine
         }
+    }
+
+    if ( defined $opts{ preview } ) {
+        _preview_source( $config_file, $opts{ preview }, \%opts );
+        exit 0;
     }
 
     my $config = read_config( $config_file );
@@ -149,11 +158,15 @@ COMMANDS:
 --prune                  Remove published files whose source no longer exists
                          (useful after renaming or deleting source files)
 --republish FILE         Republish a single source file (.md/.txt/etc.) and regenerate all aggregates
+--preview FILE           Show the HTML FILE would render to (posts and notes);
+                         writes nothing. Combine with --out FILE or --open.
 
 OPTIONS:
 
 --force                  Force publication even if source unchanged
 --dryrun                 Show what would be done without writing files
+--out FILE               With --preview: write the rendered HTML to FILE
+--open                   With --preview: write to a temp file and open it in your browser
 --v|verbose              Enable verbose messages
 --version                Print version number
 --h|help                 This screen
@@ -173,6 +186,75 @@ sub _setup_template {
             RELATIVE     => 1,
         }
     );
+}
+
+# Render a source file's published HTML without writing anything into the
+# publication tree.  Falls back to config defaults when no config file
+# exists, so preview works even before --init.
+sub _preview_source {
+    my ( $config_file, $src_arg, $opts ) = @_;
+
+    my $src = $src_arg;
+    unless ( -e $src ) {
+        die "Preview source file not found: $src_arg\n";
+    }
+    $src = abs_path( $src );
+
+    my $config;
+    if ( -f $config_file ) {
+        $config = read_config( $config_file );
+    }
+    else {
+        warn "No config file at $config_file; previewing with defaults.\n";
+        $config = Burbleboy::Config::config_defaults();
+        $config->{ source_path }      = home_dir() . '/burbleboy/source';
+        $config->{ source_directory } = $config->{ source_path };
+        $config->{ publication_path } = home_dir() . '/burbleboy/docroot';
+    }
+
+    my ( $kind, $item, $html ) =
+        render_source( $src, $config, _setup_template() );
+
+    if ( $opts->{ open } ) {
+        require File::Temp;
+        # UNLINK/CLEANUP off: the browser reads the file asynchronously, so
+        # it must outlive this process.  The OS reaps stale temp files.
+        my ( $fh, $tmpfile ) =
+            File::Temp::tempfile( 'burbleboy-preview-XXXX',
+            SUFFIX => '.html',
+            TMPDIR => 1,
+            UNLINK => 0,
+            CLEANUP => 0
+            );
+        binmode $fh, ':utf8';
+        print $fh $html;
+        close $fh;
+        system( 'open', $tmpfile ) == 0
+            or warn "Could not open browser: $!\n";
+        say "Preview ($kind) written to $tmpfile";
+    }
+    elsif ( $opts->{ out } ) {
+        open my $fh, '>:utf8', $opts->{ out }
+            or die "Cannot write $opts->{ out }: $!";
+        print $fh $html;
+        close $fh;
+        say "Preview ($kind) written to $opts->{ out }";
+    }
+    else {
+        binmode STDOUT, ':utf8';
+        print $html;
+    }
+
+    if ( $kind eq 'post' && $item->{ publish_at } ) {
+        require DateTime;
+        my $now = DateTime->now( time_zone => 'local' );
+        if ( DateTime->compare( $item->{ publish_at }, $now ) > 0 ) {
+            my $when = $item->{ publish_at }->strftime( '%Y-%m-%d %H:%M:%S' );
+            warn "Note: publish_at is $when (future) -- publishing is holding this post until then.\n";
+        }
+    }
+
+    return 1;
 }
 
 sub _init_config {

@@ -136,6 +136,7 @@ Source .txt file changed
 | `--publish-only-notes` | Only notes, skip posts |
 | `--force` | Ignore mtimes, republish even if up-to-date |
 | `--dryrun` | Show what would happen without writing |
+| `--preview FILE` | Show the HTML a source file (post or note) would render to; read-only, no lock. `--out FILE` writes it to a file, `--open` opens a temp file in a browser. Future-`publish_at` posts still render (with a warning). Core: `Publish::render_source()` |
 | `--verbose` | Detailed progress output |
 | `--version` | Print version |
 | `--help` | Usage text |
@@ -251,6 +252,8 @@ Run with: `make test` or `t/.runtests.pl t/NAME.t`
 | `095-sanitize.t` | HTML sanitizer |
 | `100-burbleboy.t` | Full integration (compares output to `t/baselines/`) |
 | `101-utf8-encoding.t` | UTF-8 end-to-end: meta round-trip, body re-extraction, aggregates + feeds |
+| `102-publish-at.t` | `publish_at` deadline parsing + hold/republish behavior |
+| `103-preview.t` | `--preview` / `render_source()`: byte-identical to publish output, writes nothing, error handling |
 
 Baselines are in `t/baselines/new-site/docroot/` — checked into git. Compared
 by stripping pub dates from filenames and checking content size diff ≤ 10 bytes.

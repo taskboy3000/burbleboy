@@ -20,7 +20,7 @@ our @EXPORT_OK = qw(
     extract_body_from_html fill_body_for_posts fill_body_for_top_n
     run_publish _publish_posts _publish_notes
     prune_orphans regenerate_aggregates
-    republish_source
+    republish_source render_source
 );
 our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
@@ -85,42 +85,32 @@ sub _build_template_stash {
 sub publish_post {
     my ( $source_file, $config, $tt ) = @_;
 
-    die "Source file not found: $source_file" unless -e $source_file;
-
     require Burbleboy::Model::Post;
     my $post = Burbleboy::Model::Post::parse_post( $source_file, $config );
 
     $post->{ body_html } = sanitize_html( $post->{ body_html } );
     $post->{ body }      = $post->{ body_html };
 
+    # meta must record tags in their raw (pre-expansion) form;
+    # read_all_meta() expands them on the way back out.
     write_meta( $post, $config, 'post' );
 
-    $post->{ tags } = _expand_tags( $post->{ tags }, $config->{ base_uri } );
+    my $output = _render_item_html(
+        $post,
+        $config,
+        $tt,
+        template       => 'single_post.tt',
+        active_section => 'blog',
+        expand_tags    => 1,
+    );
 
-    my $output;
-    my $stash = _build_template_stash( $config, $post->{ uri } );
-    $tt->process(
-        'single_post.tt',
-        {   %$stash,
-            post          => $post,
-            config        => $config,
-            activeSection => 'blog'
-        },
-        \$output
-    ) or die $tt->error();
-
-    my $pub_file = $post->{ publication_file };
-    open my $fh, '>:utf8', $pub_file or die "Cannot write $pub_file: $!";
-    print $fh $output;
-    close $fh;
+    _write_publication_file( $post->{ publication_file }, $output );
 
     return $post;
 }
 
 sub publish_note {
     my ( $source_file, $config, $tt ) = @_;
-
-    die "Source file not found: $source_file" unless -e $source_file;
 
     require Burbleboy::Model::Note;
     my $note = Burbleboy::Model::Note::parse_note( $source_file, $config );
@@ -130,26 +120,148 @@ sub publish_note {
 
     write_meta( $note, $config, 'note' );
 
-    my $output;
-    my $stash = _build_template_stash( $config, $note->{ uri } );
-    $tt->process(
-        'note.tt',
-        {   %$stash,
-            note          => $note,
-            config        => $config,
-            activeSection => 'notes_roll'
-        },
-        \$output
-    ) or die $tt->error();
+    my $output = _render_item_html(
+        $note,
+        $config,
+        $tt,
+        template       => 'note.tt',
+        active_section => 'notes_roll',
+    );
 
     my $pub_file = $note->{ publication_file };
     my $pub_dir  = File::Basename::dirname( $pub_file );
     mkdir $pub_dir unless -d $pub_dir;
+    _write_publication_file( $pub_file, $output );
+
+    return $note;
+}
+
+# Render a parsed post/note hashref to HTML through the real templates.
+# Shared by publish_post/publish_note and render_source() (--preview) so
+# preview output can never drift from published output.  Mutates $item in
+# place (body, optionally tags), exactly as the publish path always did.
+sub _render_item_html {
+    my ( $item, $config, $tt, %args ) = @_;
+
+    $item->{ tags } = _expand_tags( $item->{ tags }, $config->{ base_uri } )
+        if $args{ expand_tags };
+
+    my $stash = _build_template_stash( $config, $item->{ uri } );
+    my $output;
+    $tt->process(
+        $args{ template },
+        {   %$stash,
+            ( $args{ template } eq 'note.tt'
+                ? ( note => $item )
+                : ( post => $item ) ),
+            config        => $config,
+            activeSection => $args{ active_section },
+        },
+        \$output
+    ) or die $tt->error();
+
+    return $output;
+}
+
+sub _write_publication_file {
+    my ( $pub_file, $output ) = @_;
     open my $fh, '>:utf8', $pub_file or die "Cannot write $pub_file: $!";
     print $fh $output;
     close $fh;
+    return 1;
+}
 
-    return $note;
+# Parse a source file as a post or note and render the HTML it would
+# publish to -- without writing anything (no HTML, no meta, no lock).
+# Returns ( $kind, $item, $html ).  Dies on unreadable/unparseable source.
+sub render_source {
+    my ( $source_path, $config, $tt ) = @_;
+
+    die "Source file not found: $source_path" unless -e $source_path;
+
+    my $kind = _detect_source_kind( $source_path, $config );
+
+    my ( $item, %render_args );
+    if ( $kind eq 'post' ) {
+        require Burbleboy::Model::Post;
+        $item = Burbleboy::Model::Post::parse_post( $source_path, $config );
+        %render_args = (
+            template       => 'single_post.tt',
+            active_section => 'blog',
+            expand_tags    => 1,
+        );
+    }
+    else {
+        require Burbleboy::Model::Note;
+        $item = Burbleboy::Model::Note::parse_note( $source_path, $config );
+        %render_args = (
+            template       => 'note.tt',
+            active_section => 'notes_roll',
+        );
+    }
+
+    $item->{ body_html } = sanitize_html( $item->{ body_html } );
+    $item->{ body }      = $item->{ body_html };
+
+    my $html = _render_item_html( $item, $config, $tt, %render_args );
+
+    return ( $kind, $item, $html );
+}
+
+# Figure out whether a source file parses as a post or a note.  Files under
+# the notes directory are tried as notes first; everything else as posts.
+# Dies with both parse errors when neither works.
+sub _detect_source_kind {
+    my ( $source_path, $config ) = @_;
+
+    require Burbleboy::Model::Post;
+    require Burbleboy::Model::Note;
+
+    my $source_dir      = $config->{ source_directory } || $config->{ path };
+    my $notes_dir       = $config->{ source_notes_directory }
+        || ( $source_dir ? "$source_dir/notes" : undef );
+    my $is_under_notes = 0;
+    if ( $notes_dir && $source_path =~ /^\Q$notes_dir\E[\/\\]/ ) {
+        $is_under_notes = 1;
+    }
+
+    my $kind;
+    my $err_post;
+    my $err_note;
+
+    if ( $is_under_notes ) {
+        eval { Burbleboy::Model::Note::parse_note( $source_path, $config ); 1 }
+            and $kind = 'note';
+        if ( !$kind && $@ ) {
+            $err_note = $@;
+        }
+        unless ($kind) {
+            eval { Burbleboy::Model::Post::parse_post( $source_path, $config ); 1 }
+                and $kind = 'post';
+            $err_post = $@ if !$kind && $@;
+        }
+    }
+    else {
+        eval { Burbleboy::Model::Post::parse_post( $source_path, $config ); 1 }
+            and $kind = 'post';
+        if ( !$kind && $@ ) {
+            $err_post = $@;
+        }
+        unless ($kind) {
+            eval { Burbleboy::Model::Note::parse_note( $source_path, $config ); 1 }
+                and $kind = 'note';
+            $err_note = $@ if !$kind && $@;
+        }
+    }
+
+    unless ($kind) {
+        my $msg = "Cannot parse '$source_path' as post or note.";
+        $msg .= "\n  post parse: $err_post" if $err_post;
+        $msg .= "\n  note parse: $err_note" if $err_note;
+        die "$msg\n";
+    }
+
+    return $kind;
 }
 
 sub publish_front_page {
@@ -1262,52 +1374,7 @@ sub republish_source {
 
     die "Source file not found: $source_path" unless -e $source_path;
 
-    my $kind;
-    my $err_post;
-    my $err_note;
-
-    require Burbleboy::Model::Post;
-    require Burbleboy::Model::Note;
-
-    my $source_dir      = $config->{ source_directory } || $config->{ path };
-    my $notes_dir       = $config->{ source_notes_directory }
-        || ( $source_dir ? "$source_dir/notes" : undef );
-    my $is_under_notes = 0;
-    if ( $notes_dir && $source_path =~ /^\Q$notes_dir\E[\/\\]/ ) {
-        $is_under_notes = 1;
-    }
-
-    if ( $is_under_notes ) {
-        eval { Burbleboy::Model::Note::parse_note( $source_path, $config ); 1 }
-            and $kind = 'note';
-        if ( !$kind && $@ ) {
-            $err_note = $@;
-        }
-        unless ($kind) {
-            eval { Burbleboy::Model::Post::parse_post( $source_path, $config ); 1 }
-                and $kind = 'post';
-            $err_post = $@ if !$kind && $@;
-        }
-    }
-    else {
-        eval { Burbleboy::Model::Post::parse_post( $source_path, $config ); 1 }
-            and $kind = 'post';
-        if ( !$kind && $@ ) {
-            $err_post = $@;
-        }
-        unless ($kind) {
-            eval { Burbleboy::Model::Note::parse_note( $source_path, $config ); 1 }
-                and $kind = 'note';
-            $err_note = $@ if !$kind && $@;
-        }
-    }
-
-    unless ($kind) {
-        my $msg = "Cannot parse '$source_path' as post or note.";
-        $msg .= "\n  post parse: $err_post" if $err_post;
-        $msg .= "\n  note parse: $err_note" if $err_note;
-        die "$msg\n";
-    }
+    my $kind = _detect_source_kind( $source_path, $config );
 
     if ( $kind eq 'post' ) {
         require Burbleboy::Model::Post;

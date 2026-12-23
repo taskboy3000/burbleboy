@@ -149,6 +149,20 @@ bin/burbleboycmd --prune                # remove orphans
 bin/burbleboycmd --republish FILE
 ```
 
+Preview what a source file will render to (read-only — writes no HTML, no meta):
+
+```bash
+bin/burbleboycmd --preview ~/burbleboy/source/2024y01m15d_12h00m00s-post.md
+bin/burbleboycmd --preview draft.md --out draft.html   # write to a file
+bin/burbleboycmd --preview draft.md --open             # temp file + browser
+```
+
+`--preview` works on both posts (.md) and notes (.txt), renders through the
+same templates and sanitizer as publishing, and needs no lock — safe to run
+while a cron publish is in flight. A post with a future `publish_at` still
+renders (with a note that publishing is holding it); an unparseable source
+dies with the parse error.
+
 Incremental workflow:
 - Source mtime > published HTML mtime → republish
 - Meta files written to `_burbleboy/*.meta.json`
@@ -216,6 +230,9 @@ Flags:
 - `--publish-only-notes`
 - `--prune` — remove orphaned published files
 - `--republish FILE` — republish single source
+- `--preview FILE` — show the HTML FILE would render to; writes nothing
+- `--out FILE` — with `--preview`: write rendered HTML to FILE
+- `--open` — with `--preview`: temp file + open in browser
 - `--force` — ignore mtimes
 - `--dryrun` — preview
 - `--verbose`
