@@ -29,6 +29,10 @@ sub Main {
     test_lock_file_location();
     test_republish_missing_file_cli();
     test_republish_dryrun_cli();
+    test_unpublish_missing_file_cli();
+    test_unpublish_bad_extension_cli();
+    test_unpublish_dryrun_cli();
+    test_unpublish_full_cli();
     test_preview_draft_warns_cli();
     done_testing();
 }
@@ -171,6 +175,140 @@ sub test_republish_dryrun_cli {
     teardown_test_site( $site );
 }
 
+sub test_unpublish_missing_file_cli {
+    my $site = setup_test_site();
+    _write_config( $site->{ tmpdir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_SOURCE', $site->{ source_dir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_PUB', $site->{ publication_dir } );
+
+    local $ENV{ HOME } = $site->{ tmpdir };
+
+    my $missing = File::Spec->catfile( $site->{ source_dir }, 'no-such-file.md' );
+    my $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --unpublish "$missing" 2>&1`;
+    isnt( $?, 0, '--unpublish with missing file exits non-zero' );
+    like( $output, qr/not found/i, 'reports missing file' );
+
+    teardown_test_site( $site );
+}
+
+sub test_unpublish_bad_extension_cli {
+    my $site = setup_test_site();
+    _write_config( $site->{ tmpdir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_SOURCE', $site->{ source_dir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_PUB', $site->{ publication_dir } );
+
+    local $ENV{ HOME } = $site->{ tmpdir };
+
+    my $page = File::Spec->catfile( $site->{ source_dir }, 'page.html' );
+    open my $fh, '>', $page or die "Cannot write $page: $!";
+    print $fh "<html></html>\n";
+    close $fh;
+
+    my $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --unpublish "$page" 2>&1`;
+    isnt( $?, 0, '--unpublish with unsupported extension exits non-zero' );
+    like( $output, qr/only \.md|supports only/i,
+        'reports unsupported extension' );
+    ok( -e $page, 'file with unsupported extension untouched' );
+
+    teardown_test_site( $site );
+}
+
+sub test_unpublish_dryrun_cli {
+    my $site = setup_test_site();
+    _write_config( $site->{ tmpdir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_SOURCE', $site->{ source_dir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_PUB', $site->{ publication_dir } );
+    _write_source_post( $site->{ source_dir } );
+
+    local $ENV{ HOME } = $site->{ tmpdir };
+
+    my $src = File::Spec->catfile( $site->{ source_dir }, '2024y01m15d_12h00m00s-test-post.md' );
+
+    my $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --publish-all 2>&1`;
+    is( $?, 0, '--publish-all exits 0' ) or diag $output;
+
+    $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --unpublish "$src" --dryrun --v 2>&1`;
+    is( $?, 0, '--unpublish --dryrun exits 0' ) or diag $output;
+    like( $output, qr/dryrun|Would unpublish/i,
+        'dryrun output mentions unpublish' );
+    ok( -e $src, 'source file still exists after dryrun' );
+    ok(
+        -e "$site->{ publication_dir }/2024y01m15d_12h00m00s-test-post.html",
+        'published HTML still exists after dryrun'
+    );
+    ok(
+        -e
+          "$site->{ publication_dir }/_burbleboy/2024y01m15d_12h00m00s-test-post.html.meta.json",
+        'meta file still exists after dryrun'
+    );
+    ok( !-e "$site->{ source_dir }/_unpublished",
+        '_unpublished directory not created by dryrun' );
+
+    teardown_test_site( $site );
+}
+
+sub test_unpublish_full_cli {
+    my $site = setup_test_site();
+    _write_config( $site->{ tmpdir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_SOURCE', $site->{ source_dir } );
+    _replace_in_file( "$site->{ tmpdir }/.burbleboy.conf",
+        'REPLACE_PUB', $site->{ publication_dir } );
+    _write_source_post( $site->{ source_dir } );
+
+    local $ENV{ HOME } = $site->{ tmpdir };
+
+    my $src = File::Spec->catfile( $site->{ source_dir }, '2024y01m15d_12h00m00s-test-post.md' );
+
+    my $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --publish-all 2>&1`;
+    is( $?, 0, '--publish-all exits 0' ) or diag $output;
+
+    my $original_content = _slurp_cli( $src );
+
+    $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --unpublish "$src" --v 2>&1`;
+    is( $?, 0, '--unpublish exits 0' ) or diag $output;
+    like( $output, qr/Unpublished/, 'verbose output reports unpublish' );
+    ok(
+        !-e "$site->{ publication_dir }/2024y01m15d_12h00m00s-test-post.html",
+        'published HTML removed'
+    );
+    ok(
+        !-e
+          "$site->{ publication_dir }/_burbleboy/2024y01m15d_12h00m00s-test-post.html.meta.json",
+        'meta file removed'
+    );
+    ok( !-e $src, 'source file removed from source directory' );
+    ok(
+        -e "$site->{ source_dir }/_unpublished/2024y01m15d_12h00m00s-test-post.md",
+        'source file moved to _unpublished'
+    );
+    is( _slurp_cli( "$site->{ source_dir }/_unpublished/2024y01m15d_12h00m00s-test-post.md" ),
+        $original_content, 'moved source content is byte-identical'
+    );
+    unlike( _slurp_cli( "$site->{ publication_dir }/blog.html" ),
+        qr/Test Post/, 'blog.html no longer contains the unpublished post'
+    );
+
+    $output =
+        `perl "$FindBin::Bin/../bin/burbleboycmd" --unpublish "$src" 2>&1`;
+    isnt( $?, 0, 'second --unpublish of moved file exits non-zero' );
+    like( $output, qr/not found/i, 'second --unpublish reports missing file' );
+
+    teardown_test_site( $site );
+}
+
 sub test_preview_draft_warns_cli {
     my $site = setup_test_site();
     _write_config( $site->{ tmpdir } );
@@ -243,6 +381,14 @@ sub _replace_in_file {
     open $fh, '>', $file or die "Cannot write $file: $!";
     print $fh $content;
     close $fh;
+}
+
+sub _slurp_cli {
+    my ( $file ) = @_;
+    open my $fh, '<', $file or die "Cannot read $file: $!";
+    my $content = do { local $/; <$fh> };
+    close $fh;
+    return $content;
 }
 
 sub test_compile {

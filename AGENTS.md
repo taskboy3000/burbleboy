@@ -77,6 +77,20 @@ publication_dir/
   HTML, using `<!-- POST_BODY_START -->` / `<!-- POST_BODY_END -->` comment
   markers, with fallback to `<div class="body e-content">`.
 
+### The `_unpublished/` holding directory
+
+`burbleboycmd --unpublish FILE` (`Publish::unpublish_source()`) removes a
+published post or note from the site: it deletes the published HTML and its
+`.meta.json`, then regenerates every aggregate from the remaining metas, and
+MOVEs the source file to `<source_dir>/_unpublished/` (basename preserved).
+No publisher ever scans `_unpublished/` — the scanners filter on `-f` within
+their own directory — so an unpublished source cannot republish itself.
+Restore is a plain `mv` back into the source tree; the next `--publish-new`
+(or `--publish-all`) run republishes it, because `needs_update()` sees the
+missing output file. The destination-collision check runs BEFORE any deletion,
+so a clash with an existing `_unpublished/` file leaves the live site
+untouched. `--prune` still exists for sources that were deleted outright.
+
 ## Data Flow
 
 ### Incremental publish (`--publish-new`)
@@ -137,6 +151,7 @@ Source .txt file changed
 | `--force` | Ignore mtimes, republish even if up-to-date |
 | `--dryrun` | Show what would happen without writing |
 | `--preview FILE` | Show the HTML a source file (post or note) would render to; read-only, no lock. `--out FILE` writes it to a file, `--open` opens a temp file in a browser. Future-`publish_at` posts still render (with a warning). Core: `Publish::render_source()` |
+| `--unpublish FILE` | Remove a published post/note: delete HTML + meta, move source to `<source_dir>/_unpublished/`, regenerate all aggregates. Supports `--dryrun`. Restore by moving the file back; next publish run republishes it. Core: `Publish::unpublish_source()` |
 | `--verbose` | Detailed progress output |
 | `--version` | Print version |
 | `--help` | Usage text |
@@ -263,6 +278,7 @@ Run with: `make test` or `t/.runtests.pl t/NAME.t`
 | `101-utf8-encoding.t` | UTF-8 end-to-end: meta round-trip, body re-extraction, aggregates + feeds |
 | `102-publish-at.t` | `publish_at` deadline parsing + hold/republish behavior |
 | `103-preview.t` | `--preview` / `render_source()`: byte-identical to publish output, writes nothing, error handling |
+| `104-unpublish.t` | `--unpublish` core: post/note unpublish, aggregates, `_unpublished/` non-scanning, restore, dryrun, collision, multi-meta, prune parity |
 
 Baselines are in `t/baselines/new-site/docroot/` — checked into git. Compared
 by stripping pub dates from filenames and checking content size diff ≤ 10 bytes.

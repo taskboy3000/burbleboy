@@ -27,6 +27,7 @@ sub Main {
         'publish-only-notes' => \$opts{ publish_only_notes },
         'prune'              => \$opts{ prune },
         'republish=s'        => \$opts{ republish },
+        'unpublish=s'        => \$opts{ unpublish },
         'preview=s'          => \$opts{ preview },
         'out=s'              => \$opts{ out },
         'open'               => \$opts{ open },
@@ -63,6 +64,7 @@ sub Main {
         || $opts{ publish_only_notes }
         || $opts{ prune }
         || defined $opts{ republish }
+        || defined $opts{ unpublish }
         || defined $opts{ preview };
 
     unless ( $has_action ) {
@@ -82,6 +84,18 @@ sub Main {
         if ( $opts{ dryrun } || $opts{ prune } || $opts{ publish_all } || $opts{ publish_new } || $opts{ publish_only_posts } || $opts{ publish_only_notes } ) {
             # allow republish alone? no other flags required; but if user passed only republish, fine
         }
+    }
+
+    if ( defined $opts{ unpublish } ) {
+        my $src = $opts{ unpublish };
+        unless ( -e $src ) {
+            die "Unpublish source file not found: $opts{ unpublish }\n";
+        }
+        unless ( $src =~ /\.(?:md|markdown|txt)$/i ) {
+            die
+"Unpublish supports only .md, .markdown, or .txt source files: $opts{ unpublish }\n";
+        }
+        $opts{ _unpublish_abs } = abs_path( $src ) // $src;
     }
 
     if ( defined $opts{ preview } ) {
@@ -110,6 +124,23 @@ sub Main {
         my $lock_fh = get_lock( $config );
         my $tt      = _setup_template();
         eval { republish_source( $src, $config, $tt, \%opts ); 1 }
+            or do {
+            my $err = $@;
+            free_lock( $lock_fh ) if $lock_fh;
+            die $err;
+            };
+        free_lock( $lock_fh ) if $lock_fh;
+        exit 0;
+    }
+
+    if ( defined $opts{ unpublish } ) {
+        my $src =
+              $opts{ _unpublish_abs }
+            || abs_path( $opts{ unpublish } )
+            || $opts{ unpublish };
+        my $lock_fh = get_lock( $config );
+        my $tt      = _setup_template();
+        eval { unpublish_source( $src, $config, $tt, \%opts ); 1 }
             or do {
             my $err = $@;
             free_lock( $lock_fh ) if $lock_fh;
@@ -158,6 +189,13 @@ COMMANDS:
 --prune                  Remove published files whose source no longer exists
                          (useful after renaming or deleting source files)
 --republish FILE         Republish a single source file (.md/.txt/etc.) and regenerate all aggregates
+--unpublish FILE         Remove a published post/note (HTML, meta, feed
+                         entries) and move its source file to
+                         <source_dir>/_unpublished/ so it is no longer
+                         published. Aggregates are regenerated.
+                         Supports --dryrun. Restore by moving the file
+                         back into the source tree; the next publish
+                         run will republish it.
 --preview FILE           Show the HTML FILE would render to (posts and notes);
                          writes nothing. Combine with --out FILE or --open.
 

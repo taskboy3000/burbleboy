@@ -4,6 +4,7 @@ use Modern::Perl '2018';
 use Exporter qw(import);
 use File::Basename qw(basename);
 use File::Spec;
+use Cwd qw(abs_path);
 use Burbleboy::Sanitize qw(sanitize_html);
 
 use URI;
@@ -20,7 +21,7 @@ our @EXPORT_OK = qw(
     extract_body_from_html fill_body_for_posts fill_body_for_top_n
     run_publish _publish_posts _publish_notes
     prune_orphans regenerate_aggregates
-    republish_source render_source is_held
+    republish_source unpublish_source render_source is_held
 );
 our %EXPORT_TAGS = ( all => \@EXPORT_OK );
 
@@ -1311,6 +1312,59 @@ sub _prune_one {
     }
 }
 
+# Scan $meta_dir for meta entries whose source_file matches $source_path.
+# abs_path() normalization on both sides (resolves symlinks); falls back to
+# raw string equality when abs_path fails.  Returns a list of
+# [ $meta_file_path, $meta_hashref ] pairs, possibly empty.
+sub _find_meta_for_source {
+    my ( $meta_dir, $source_path ) = @_;
+
+    return () unless -d $meta_dir;
+
+    require File::Find;
+    require JSON;
+
+    my $want = abs_path( $source_path ) // $source_path;
+
+    my @hits;
+    File::Find::find(
+        sub {
+            return unless /\.meta\.json$/ && -f $_;
+            my $meta_file = $File::Find::name;
+            my $meta = eval { JSON::decode_json( _slurp( $meta_file ) ) };
+            if ( $@ || !$meta ) {
+                warn "Skipping corrupt meta file: $meta_file\n";
+                return;
+            }
+            my $have =
+                abs_path( $meta->{ source_file } // '' )
+              // ( $meta->{ source_file } // '' );
+            return unless defined $have && length $have && $have eq $want;
+            push @hits, [ $meta_file, $meta ];
+        },
+        $meta_dir
+    );
+
+    return @hits;
+}
+
+# Delete one or more [ $meta_file, $meta ] entries: unlink the published
+# HTML (in $pub_dir, named by $meta->{published_filename}) and the meta
+# file, via _prune_one.  Respects $dryrun (reports but does not delete).
+# Returns the number of entries processed.
+sub _delete_published_entries {
+    my ( $entries, $pub_dir, $verbose, $dryrun ) = @_;
+
+    my $deleted = 0;
+    for my $entry ( @{$entries} ) {
+        my ( $meta_file, $meta ) = @$entry;
+        my $html_file = "$pub_dir/$meta->{published_filename}";
+        _prune_one( $meta, $meta_file, $html_file, $verbose, $dryrun );
+        $deleted++;
+    }
+    return $deleted;
+}
+
 sub prune_orphans {
     my ( $config, $verbose, $dryrun ) = @_;
 
@@ -1349,24 +1403,16 @@ sub prune_orphans {
         my @entries = @{ $by_source{ $source } };
 
         if ( !$source || !-e $source ) {
-            for my $entry ( @entries ) {
-                my ( $meta_file, $meta ) = @$entry;
-                my $html_file = "$pub_dir/$meta->{published_filename}";
-                _prune_one( $meta, $meta_file, $html_file, $verbose,
-                    $dryrun );
-                $pruned++;
-            }
+            $pruned +=
+              _delete_published_entries( \@entries, $pub_dir, $verbose,
+                $dryrun );
         } elsif ( @entries > 1 ) {
             my @sorted =
                 sort { _meta_date_cmp( $b->[ 1 ], $a->[ 1 ] ) } @entries;
             my $keep = shift @sorted;
-            for my $entry ( @sorted ) {
-                my ( $meta_file, $meta ) = @$entry;
-                my $html_file = "$pub_dir/$meta->{published_filename}";
-                _prune_one( $meta, $meta_file, $html_file, $verbose,
-                    $dryrun );
-                $pruned++;
-            }
+            $pruned +=
+              _delete_published_entries( \@sorted, $pub_dir, $verbose,
+                $dryrun );
         }
     }
 
@@ -1400,6 +1446,79 @@ sub republish_source {
 
     publish_site_css( $config, $tt );
     publish_site_js( $config, $tt );
+    regenerate_aggregates( $config, $tt );
+
+    return 1;
+}
+
+sub unpublish_source {
+    my ( $source_path, $config, $tt, $opts ) = @_;
+    $opts ||= {};
+
+    die "Source file not found: $source_path" unless -e $source_path;
+
+    my $pub_dir =
+           $config->{ publication_directory }
+        || $config->{ publication_path }
+        || '.';
+    my $meta_dir = "$pub_dir/_burbleboy";
+
+    # 1. Find what this source produced.
+    my @entries = _find_meta_for_source( $meta_dir, $source_path );
+
+    # 2. Resolve the destination and check for a collision BEFORE any
+    #    deletion, so a collision leaves the published site untouched.
+    my $source_dir = $config->{ source_directory } || $config->{ path } || '.';
+    my $unpub_dir  = "$source_dir/_unpublished";
+    my $basename   = basename( $source_path );
+    my $dest       = "$unpub_dir/$basename";
+    die "Cannot unpublish: $dest already exists; move or remove it first\n"
+        if -e $dest;
+
+    # 3. Dryrun: report and stop (no deletions, no move, no aggregates).
+    if ( $opts->{ dryrun } ) {
+        if (@entries) {
+            for my $e (@entries) {
+                say "(dryrun) Would unpublish: "
+                    . ( $e->[1]{ title } || $e->[1]{ published_filename } );
+            }
+            say "(dryrun) Would move source to $dest and "
+              . "regenerate aggregates.";
+        }
+        else {
+            say "(dryrun) No published artifacts found for $source_path; "
+              . "would still move it to $dest.";
+        }
+        return 0;    # nothing done
+    }
+
+    # 4. Delete published artifacts (HTML + meta) for every match.
+    #    (Also covers rename history: multiple metas for one source.)
+    my $deleted = _delete_published_entries(
+        \@entries, $pub_dir, $opts->{ verbose }, 0 );
+
+    # 5. Move the source aside.
+    mkdir $unpub_dir unless -d $unpub_dir;
+    die "Cannot create $unpub_dir: $!" unless -d $unpub_dir;
+
+    # rename() within the same filesystem preserves the file; on failure
+    # (cross-device) fall back to copy + unlink, verifying the copy.
+    unless ( rename $source_path, $dest ) {
+        # cross-device fallback: File::Copy + verify size, then unlink
+        require File::Copy;
+        File::Copy::copy( $source_path, $dest )
+            or die "Cannot move $source_path to $dest: $!\n";
+        ( stat $dest )[ 7 ] == ( stat $source_path )[ 7 ]
+            or die "Copy verification failed for $dest\n";
+        unlink $source_path or die "Cannot remove original $source_path: $!\n";
+    }
+
+    say "Unpublished: $basename"
+        . ( $deleted ? " (removed $deleted published file(s))" : "" )
+        . " -> $dest"
+        if $opts->{ verbose };
+
+    # 6. Rebuild every aggregate from remaining meta.
     regenerate_aggregates( $config, $tt );
 
     return 1;

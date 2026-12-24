@@ -153,6 +153,7 @@ bin/burbleboycmd --dryrun               # preview only
 bin/burbleboycmd --verbose
 bin/burbleboycmd --prune                # remove orphans
 bin/burbleboycmd --republish FILE
+bin/burbleboycmd --unpublish FILE
 ```
 
 Preview what a source file will render to (read-only — writes no HTML, no meta):
@@ -168,6 +169,26 @@ same templates and sanitizer as publishing, and needs no lock — safe to run
 while a cron publish is in flight. A post with a future `publish_at`, or marked
 `publish_at: draft`, still renders (with a note that publishing is holding it);
 an unparseable source dies with the parse error.
+
+### Unpublishing a post or note
+
+`--unpublish FILE` pulls a published post (.md) or note (.txt) back down:
+
+```bash
+bin/burbleboycmd --unpublish ~/burbleboy/source/2024y01m15d_12h00m00s-post.md
+bin/burbleboycmd --unpublish FILE --dryrun   # preview: changes nothing
+```
+
+It deletes the published HTML and its meta file, regenerates every aggregate
+(front page, archive, tags, atom/JSON feeds, notes roll), and MOVEs the source
+file to `<source_dir>/_unpublished/`, preserving the basename. The source is
+never destroyed — restore it by moving the file back into the source tree;
+the next `--publish-new` (or `--publish-all`) run republishes it automatically.
+
+If `_unpublished/<basename>` already exists, the command dies BEFORE deleting
+anything, so the live site stays intact. A source that was never published can
+still be moved aside (nothing to delete). `--prune` remains the tool for
+sources that were deleted outright.
 
 Incremental workflow:
 - Source mtime > published HTML mtime → republish
@@ -236,6 +257,7 @@ Flags:
 - `--publish-only-notes`
 - `--prune` — remove orphaned published files
 - `--republish FILE` — republish single source
+- `--unpublish FILE` — remove a published post/note and move its source to `_unpublished/`; aggregates regenerated; supports `--dryrun`
 - `--preview FILE` — show the HTML FILE would render to; writes nothing
 - `--out FILE` — with `--preview`: write rendered HTML to FILE
 - `--open` — with `--preview`: temp file + open in browser
