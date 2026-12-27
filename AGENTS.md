@@ -181,6 +181,19 @@ uses W3CDTF format. Falls back to filename timestamp, then file mtime.
 
 Support metadata: `title`, `time`, `tags`, `guid`, `published_filename`, `publish_at`.
 
+### mtime-derived dates (known behavior, not a bug)
+
+A post with **no `time:` header and no date in the filename** gets its post
+date from the source file's **mtime** (`Post::_parse_date` final fallback).
+Editing such a source therefore changes the post's date — and the next
+publish reorders it on the front page / archive accordingly. A
+`published_filename` pin stabilizes the output *filename* (edits overwrite in
+place instead of orphaning a new timestamped file) but does **not** stabilize
+the *date*; that still tracks mtime. As of 2026-12, 13 of ~1228 sources are
+mtime-dated (e.g. `AI_at_home.md`, `no_llm_kings.md`, `The_Smaller_Web.md`).
+To freeze a post's date permanently, add a `time:` header. When editing one
+of these sources, expect its date to move unless it has a `time:` header.
+
 `publish_at` is optional and acts as a **publish deadline** in local time. It accepts
 relaxed human-entered forms:
 
