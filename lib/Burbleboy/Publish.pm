@@ -1448,16 +1448,58 @@ sub prune_orphans {
               _delete_published_entries( \@entries, $pub_dir, $verbose,
                 $dryrun );
         } elsif ( @entries > 1 ) {
-            my @sorted =
-                sort { _meta_date_cmp( $b->[ 1 ], $a->[ 1 ] ) } @entries;
-            my $keep = shift @sorted;
+            # One source produced more than one published file.  This
+            # happens when the published filename is derived from the
+            # source mtime (no `time:` header, no date in the filename):
+            # editing the source changes the mtime, so a republish writes
+            # a new filename and orphans the old one.  Keep the entry the
+            # CURRENT source produces now (re-parse it); delete the rest.
+            # If the current filename matches none -- the source changed
+            # but has not been republished yet -- fall back to keeping the
+            # newest by date, exactly as before.
+            my $current_fn = _current_published_filename( $source, $config );
+            my @to_delete;
+            if ( defined $current_fn ) {
+                my @match =
+                    grep { ( $_->[1]{published_filename} // '' ) eq $current_fn }
+                    @entries;
+                if (@match) {
+                    my %keep;
+                    for my $e (@match) {
+                        $keep{ $e->[0] } = 1;
+                    }
+                    @to_delete =
+                        grep { !$keep{ $_->[0] } } @entries;
+                }
+            }
+            if ( !@to_delete ) {
+                my @sorted =
+                    sort { _meta_date_cmp( $b->[ 1 ], $a->[ 1 ] ) } @entries;
+                shift @sorted;
+                @to_delete = @sorted;
+            }
             $pruned +=
-              _delete_published_entries( \@sorted, $pub_dir, $verbose,
+              _delete_published_entries( \@to_delete, $pub_dir, $verbose,
                 $dryrun );
         }
     }
 
     return $pruned;
+}
+
+# Re-parse a source file just to learn its current published filename, for
+# prune's duplicate-resolution.  Returns undef when the source is a note,
+# unreadable, or unparseable -- callers must treat that as "no match".
+sub _current_published_filename {
+    my ( $source_file, $config ) = @_;
+    return undef unless defined $source_file && -e $source_file;
+    return undef unless $source_file =~ /\.(?:md|markdown)$/i;
+    my $post = eval {
+        require Burbleboy::Model::Post;
+        Burbleboy::Model::Post::parse_post( $source_file, $config );
+    };
+    return undef if $@ || !$post;
+    return $post->{ published_filename };
 }
 
 sub republish_source {

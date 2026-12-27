@@ -484,6 +484,88 @@ sub test_prune_duplicate_meta_same_source {
     teardown_test_site( $site );
 }
 
+sub test_prune_keeps_current_output_over_newest_date {
+    my $site   = setup_test_site();
+    my $config = test_config();
+    $config->{ publication_path }      = $site->{ publication_dir };
+    $config->{ publication_directory } = $site->{ publication_dir };
+    $config->{ author_name }           = 'Test Author';
+
+    _write_minimal_templates( $site->{ tmpdir } );
+
+    my $tt = Template->new(
+        {   INCLUDE_PATH => $site->{ tmpdir },
+            ABSOLUTE     => 1,
+            RELATIVE     => 1,
+        }
+    );
+
+    # A post with NO `time:` header and NO date in the filename gets its
+    # published filename from the source mtime.  Pin the mtime to a known
+    # old date so the published filename (and post date) is deterministic.
+    my $source = "$site->{ source_dir }/orphan-current.md";
+    open my $fh, '>', $source or die "Cannot write $source: $!";
+    print $fh "title: Orphan Current Post\n\nBody.\n";
+    close $fh;
+
+    require Time::Local;
+    my $old_epoch = Time::Local::timelocal( 0, 0, 12, 15, 0, 124 );  # 2024-01-15 12:00 local
+    utime( time, $old_epoch, $source ) or die "Cannot set mtime: $!";
+
+    my $post = publish_post( $source, $config, $tt );
+    my $real_fn = $post->{ published_filename };
+    like $real_fn, qr/^2024y01m15d_/,
+        'mtime-derived published filename carries the pinned date';
+
+    my $meta_dir = "$site->{ publication_dir }/_burbleboy";
+    require JSON;
+
+    # Create a duplicate meta for the same source with a NEWER post date.
+    # "Newest by date" would keep this one; the fix must instead keep the
+    # file the current source actually produces ($real_fn).
+    my $fake_newer = {
+        type               => 'post',
+        title              => 'Orphan Current Post (dup)',
+        date               => '2025-06-15T12:00:00',
+        uri                => 'http://example.com/newer-dup.html',
+        tags               => [],
+        reading_time       => 1,
+        id                 => 'newerdup999',
+        description        => 'newer dup',
+        published_filename => 'newer-dup.html',
+        source_file        => $source,
+    };
+    open $fh, '>', "$meta_dir/newer-dup.html.meta.json"
+        or die "Cannot write fake newer meta: $!";
+    print $fh JSON::encode_json( $fake_newer );
+    close $fh;
+    open $fh, '>', "$site->{ publication_dir }/newer-dup.html"
+        or die "Cannot write fake newer HTML: $!";
+    print $fh
+        "<!-- POST_BODY_START --><div class=\"body e-content\"><p>New</p></div><!-- POST_BODY_END -->";
+    close $fh;
+
+    my $real_html = "$site->{ publication_dir }/$real_fn";
+    ok( -e $real_html,     'current-output file exists before prune' );
+    ok( -e "$site->{ publication_dir }/newer-dup.html",
+        'newer-dated duplicate exists before prune' );
+
+    my $count = prune_orphans( $config, 0, 0 );
+
+    is( $count, 1, 'prune removes exactly one duplicate' );
+    ok( -e $real_html,
+        'file matching current source output is KEPT (not the newest-by-date)'
+        );
+    ok( !-e "$site->{ publication_dir }/newer-dup.html",
+        'newer-dated stale duplicate removed' );
+    ok( !-e "$meta_dir/newer-dup.html.meta.json",
+        'stale duplicate meta removed' );
+    ok( -e "$meta_dir/$real_fn.meta.json",
+        'current-output meta kept' );
+
+    teardown_test_site( $site );
+}
+
 sub Main {
     test_prune_basic();
     test_prune_preserves_existing();
@@ -493,5 +575,6 @@ sub Main {
     test_prune_aggregates_post();
     test_prune_aggregates_note();
     test_prune_duplicate_meta_same_source();
+    test_prune_keeps_current_output_over_newest_date();
     done_testing();
 }
