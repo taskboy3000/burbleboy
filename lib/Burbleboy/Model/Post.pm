@@ -246,6 +246,17 @@ sub _parse_tags {
 
     my @tags = split /\s*,\s*/, $tags_str;
 
+    # Strip whitespace and one layer of matching surrounding quotes so
+    # that  tags: "indie web", 'web 1.0', perl  yields  indie web /
+    # web 1.0 / perl.  Unbalanced quotes are left untouched.
+    for my $tag ( @tags ) {
+        $tag =~ s/^\s+//;
+        $tag =~ s/\s+$//;
+        if ( $tag =~ /^"(.*)"$/s || $tag =~ /^'(.*)'$/s ) {
+            $tag = $1;
+        }
+    }
+
     @tags = grep { defined $_ && length( $_ ) > 0 } @tags;
 
     return undef unless @tags;

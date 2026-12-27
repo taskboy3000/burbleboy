@@ -279,6 +279,7 @@ Run with: `make test` or `t/.runtests.pl t/NAME.t`
 | `102-publish-at.t` | `publish_at` deadline parsing + hold/republish behavior |
 | `103-preview.t` | `--preview` / `render_source()`: byte-identical to publish output, writes nothing, error handling |
 | `104-unpublish.t` | `--unpublish` core: post/note unpublish, aggregates, `_unpublished/` non-scanning, restore, dryrun, collision, multi-meta, prune parity |
+| `105-tag-quoting.t` | Tag header quote-stripping, URL-encoded tag anchors, `#` bucket for non-letter-first tags |
 
 Baselines are in `t/baselines/new-site/docroot/` — checked into git. Compared
 by stripping pub dates from filenames and checking content size diff ≤ 10 bytes.

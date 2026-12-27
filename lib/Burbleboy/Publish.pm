@@ -372,7 +372,7 @@ sub publish_tags_index {
                 ? ( $tag->{ normalized_name } || lc( $tag->{ name } ) )
                 : lc( $tag_name );
             my $letter = uc( substr( $normalized, 0, 1 ) );
-            $letter = 'Z' if $letter !~ /^[A-Z]$/;
+            $letter = '#' if $letter !~ /^[A-Z]$/;
             push @{ $tag_links{ $letter }{ $normalized } },
                 { uri => $post->{ uri }, title => $post->{ title } };
         }
@@ -386,12 +386,19 @@ sub publish_tags_index {
                 ? ( $tag->{ normalized_name } || lc( $tag->{ name } ) )
                 : lc( $tag_name );
             my $letter = uc( substr( $normalized, 0, 1 ) );
-            $letter = 'Z' if $letter !~ /^[A-Z]$/;
+            $letter = '#' if $letter !~ /^[A-Z]$/;
             push @{ $tag_links{ $letter }{ $normalized } },
                 {
                 uri   => $note->{ uri },
                 title => $note->{ title } || _note_fallback_title( $note )
                 };
+        }
+    }
+
+    my %tag_anchors;
+    for my $letter ( keys %tag_links ) {
+        for my $tag ( keys %{ $tag_links{$letter} } ) {
+            $tag_anchors{ $tag } = _anchor_encode( $tag );
         }
     }
 
@@ -401,6 +408,8 @@ sub publish_tags_index {
         'tags.tt',
         {   %$stash,
             tag_links     => \%tag_links,
+            tag_anchors   => \%tag_anchors,
+            tag_letters   => [ 'A' .. 'Z', '#' ],
             config        => $config,
             activeSection => 'tags'
         },
@@ -856,6 +865,34 @@ sub fill_body_for_top_n {
     return $posts;
 }
 
+# Percent-encode a tag name for use inside a URL fragment.  Everything
+# outside [A-Za-z0-9\-_.] becomes %XX (UTF-8 bytes), so the anchor is
+# safe inside an href attribute (no raw spaces, quotes, or #).
+sub _anchor_encode {
+    my ( $str ) = @_;
+    require Encode;
+    my $bytes = Encode::encode( 'UTF-8', $str );
+    return join '',
+        map {
+            /[A-Za-z0-9\-_.]/ ? $_ : sprintf( '%%%02X', ord( $_ ) )
+        } split( //, $bytes );
+}
+
+# Browsers percent-decode a URL fragment exactly once before matching it
+# against element ids (HTML spec: "let fragid bytes be the result of
+# percent-decoding fragid").  The tags.tt anchor id therefore carries the
+# literal _anchor_encode() output (e.g. tag-air%20conditioning-list, which
+# is a valid HTML5 id since it contains no whitespace), and a link to it
+# must escape that id's own % signs so the browser's single decode lands on
+# the literal id rather than decoding %20 to a space.  Without this, every
+# multi-word tag link (air conditioning, atari 2600, ...) would dangle.
+sub _tag_anchor_fragment {
+    my ( $tag ) = @_;
+    my $encoded = _anchor_encode( lc( $tag ) );
+    $encoded =~ s/%/%25/g;
+    return $encoded;
+}
+
 sub _expand_tags {
     my ( $tags, $base_uri ) = @_;
     $base_uri ||= 'http://localhost/';
@@ -865,7 +902,11 @@ sub _expand_tags {
             my $tag = $_;
             {   name            => $tag,
                 normalized_name => lc( $tag ),
-                uri => $base_uri . '/tags.html#tag-' . lc( $tag ) . '-list'
+                uri =>
+                  $base_uri
+                  . '/tags.html#tag-'
+                  . _tag_anchor_fragment( $tag )
+                  . '-list'
             }
         } @{ $tags // [] }
     ];

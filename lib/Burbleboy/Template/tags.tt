@@ -7,9 +7,12 @@
 <h2>Index</h2>
 
 <ul class="nav">
-  [%- FOREACH letter = ['A'..'Z'] %]
+  [%- FOREACH letter = tag_letters %]
   <li class="nav-item">
-    <a class="nav-link" href="#[% letter %]-tag-list">[% letter %]</a>
+    [%- # the '#' bucket links via %23 so the fragment decodes to
+         # the literal id "#-tag-list" %]
+    <a class="nav-link"
+       href="#[% IF letter == '#' %]%23[% ELSE %][% letter %][% END %]-tag-list">[% letter %]</a>
   </li>
   [%- END %]
 </ul>
@@ -17,15 +20,15 @@
 <hr>
 
 <ul id="all-tags-list" class="list-unstyled">
-  [% FOREACH letter = ['A'..'Z'] %]
+  [% FOREACH letter = tag_letters %]
     <li id="[% letter %]-tag-list">
       <h3 class="bg-info text-light bg-gradient-primary">[% letter %]</h3>
       [% IF tag_links.$letter %]
       <ul class="tags-grouped-by-letter-list list-unstyled">
       [%- FOREACH tag = tag_links.$letter.keys.sort %]
         <li>
-          <h4>[% tag %] ([% tag_links.$letter.$tag.size %])</h4>
-          <ul id="tag-[% tag | html %]-list" class="tagged-articles-list">
+          <h4>[% tag | html %] ([% tag_links.$letter.$tag.size %])</h4>
+          <ul id="tag-[% tag_anchors.$tag %]-list" class="tagged-articles-list">
           [% FOREACH link = tag_links.$letter.$tag %]
             <li>
                 <a href="[% link.uri %]">[% link.title | html %]</a>
